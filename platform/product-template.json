@@ -1,171 +1,171 @@
 {
   "tags": [
     {
-      "key": "relay_1",
-      "kind": "digital_output",
+      "key": "input_1",
+      "kind": "digital_input",
       "display_name": {
-        "fa": "رله ۱",
-        "en": "Relay 1"
+        "fa": "ورودی 1",
+        "en": "Input 1"
       },
       "data_type": "bool",
-      "access": "read_write",
-      "write_class": "command",
+      "access": "read",
       "states": {
         "0": "OFF",
         "1": "ON"
       },
       "ui": {
         "order": 1,
-        "group": "outputs",
-        "icon": "power",
-        "chart": true
+        "group": "inputs",
+        "icon": "sensor",
+        "chart": true,
+        "scenario": true
       }
     },
     {
-      "key": "relay_2",
-      "kind": "digital_output",
+      "key": "input_2",
+      "kind": "digital_input",
       "display_name": {
-        "fa": "رله ۲",
-        "en": "Relay 2"
+        "fa": "ورودی 2",
+        "en": "Input 2"
       },
       "data_type": "bool",
-      "access": "read_write",
-      "write_class": "command",
+      "access": "read",
       "states": {
         "0": "OFF",
         "1": "ON"
       },
       "ui": {
         "order": 2,
-        "group": "outputs",
-        "icon": "power",
-        "chart": true
+        "group": "inputs",
+        "icon": "sensor",
+        "chart": true,
+        "scenario": true
       }
     },
     {
-      "key": "relay_3",
-      "kind": "digital_output",
+      "key": "input_3",
+      "kind": "digital_input",
       "display_name": {
-        "fa": "رله ۳",
-        "en": "Relay 3"
+        "fa": "ورودی 3",
+        "en": "Input 3"
       },
       "data_type": "bool",
-      "access": "read_write",
-      "write_class": "command",
+      "access": "read",
       "states": {
         "0": "OFF",
         "1": "ON"
       },
       "ui": {
         "order": 3,
-        "group": "outputs",
-        "icon": "power",
-        "chart": true
+        "group": "inputs",
+        "icon": "sensor",
+        "chart": true,
+        "scenario": true
       }
     },
     {
-      "key": "relay_4",
-      "kind": "digital_output",
+      "key": "input_4",
+      "kind": "digital_input",
       "display_name": {
-        "fa": "رله ۴",
-        "en": "Relay 4"
+        "fa": "ورودی 4",
+        "en": "Input 4"
       },
       "data_type": "bool",
-      "access": "read_write",
-      "write_class": "command",
+      "access": "read",
       "states": {
         "0": "OFF",
         "1": "ON"
       },
       "ui": {
         "order": 4,
-        "group": "outputs",
-        "icon": "power",
-        "chart": true
+        "group": "inputs",
+        "icon": "sensor",
+        "chart": true,
+        "scenario": true
       }
     },
     {
-      "key": "relay_5",
-      "kind": "digital_output",
+      "key": "input_5",
+      "kind": "digital_input",
       "display_name": {
-        "fa": "رله ۵",
-        "en": "Relay 5"
+        "fa": "ورودی 5",
+        "en": "Input 5"
       },
       "data_type": "bool",
-      "access": "read_write",
-      "write_class": "command",
+      "access": "read",
       "states": {
         "0": "OFF",
         "1": "ON"
       },
       "ui": {
         "order": 5,
-        "group": "outputs",
-        "icon": "power",
-        "chart": true
+        "group": "inputs",
+        "icon": "sensor",
+        "chart": true,
+        "scenario": true
       }
     },
     {
-      "key": "relay_6",
-      "kind": "digital_output",
+      "key": "input_6",
+      "kind": "digital_input",
       "display_name": {
-        "fa": "رله ۶",
-        "en": "Relay 6"
+        "fa": "ورودی 6",
+        "en": "Input 6"
       },
       "data_type": "bool",
-      "access": "read_write",
-      "write_class": "command",
+      "access": "read",
       "states": {
         "0": "OFF",
         "1": "ON"
       },
       "ui": {
         "order": 6,
-        "group": "outputs",
-        "icon": "power",
-        "chart": true
+        "group": "inputs",
+        "icon": "sensor",
+        "chart": true,
+        "scenario": true
       }
     },
     {
-      "key": "relay_7",
-      "kind": "digital_output",
+      "key": "input_7",
+      "kind": "digital_input",
       "display_name": {
-        "fa": "رله ۷",
-        "en": "Relay 7"
+        "fa": "ورودی 7",
+        "en": "Input 7"
       },
       "data_type": "bool",
-      "access": "read_write",
-      "write_class": "command",
+      "access": "read",
       "states": {
         "0": "OFF",
         "1": "ON"
       },
       "ui": {
         "order": 7,
-        "group": "outputs",
-        "icon": "power",
-        "chart": true
+        "group": "inputs",
+        "icon": "sensor",
+        "chart": true,
+        "scenario": true
       }
     },
     {
-      "key": "relay_8",
-      "kind": "digital_output",
+      "key": "input_8",
+      "kind": "digital_input",
       "display_name": {
-        "fa": "رله ۸",
-        "en": "Relay 8"
+        "fa": "ورودی 8",
+        "en": "Input 8"
       },
       "data_type": "bool",
-      "access": "read_write",
-      "write_class": "command",
+      "access": "read",
       "states": {
         "0": "OFF",
         "1": "ON"
       },
       "ui": {
         "order": 8,
-        "group": "outputs",
-        "icon": "power",
-        "chart": true
+        "group": "inputs",
+        "icon": "sensor",
+        "chart": true,
+        "scenario": true
       }
     },
     {
@@ -195,15 +195,15 @@
         "command_timeout_s": 30
       },
       "tags": {
-        "relay_1": {},
-        "relay_2": {},
-        "relay_3": {},
-        "relay_4": {},
-        "relay_5": {},
-        "relay_6": {},
-        "relay_7": {},
-        "uptime_s": {},
-        "relay_8": {}
+        "input_1": {},
+        "input_2": {},
+        "input_3": {},
+        "input_4": {},
+        "input_5": {},
+        "input_6": {},
+        "input_7": {},
+        "input_8": {},
+        "uptime_s": {}
       }
     },
     "modbus_rtu": {
@@ -218,129 +218,44 @@
         "poll_interval_ms": 500
       },
       "tags": {
-        "relay_1": {
-          "register_type": "coil",
+        "input_1": {
+          "register_type": "discrete_input",
           "address": 0
         },
-        "relay_2": {
-          "register_type": "coil",
+        "input_2": {
+          "register_type": "discrete_input",
           "address": 1
         },
-        "relay_3": {
-          "register_type": "coil",
+        "input_3": {
+          "register_type": "discrete_input",
           "address": 2
         },
-        "relay_4": {
-          "register_type": "coil",
+        "input_4": {
+          "register_type": "discrete_input",
           "address": 3
         },
-        "relay_5": {
-          "register_type": "coil",
+        "input_5": {
+          "register_type": "discrete_input",
           "address": 4
         },
-        "relay_6": {
-          "register_type": "coil",
+        "input_6": {
+          "register_type": "discrete_input",
           "address": 5
         },
-        "relay_7": {
-          "register_type": "coil",
+        "input_7": {
+          "register_type": "discrete_input",
           "address": 6
+        },
+        "input_8": {
+          "register_type": "discrete_input",
+          "address": 7
         },
         "uptime_s": {
           "register_type": "input",
           "address": 4
-        },
-        "relay_8": {
-          "register_type": "coil",
-          "address": 7
         }
       }
     }
   },
-  "commands": [
-    {
-      "key": "all_off",
-      "display_name": {
-        "fa": "خاموشی همه",
-        "en": "All off"
-      },
-      "icon": "power",
-      "params": [
-        {
-          "tag": "relay_1",
-          "value": false
-        },
-        {
-          "tag": "relay_2",
-          "value": false
-        },
-        {
-          "tag": "relay_3",
-          "value": false
-        },
-        {
-          "tag": "relay_4",
-          "value": false
-        },
-        {
-          "tag": "relay_5",
-          "value": false
-        },
-        {
-          "tag": "relay_6",
-          "value": false
-        },
-        {
-          "tag": "relay_7",
-          "value": false
-        },
-        {
-          "tag": "relay_8",
-          "value": false
-        }
-      ]
-    },
-    {
-      "key": "all_on",
-      "display_name": {
-        "fa": "روشن کردن همه",
-        "en": "All on"
-      },
-      "icon": "power",
-      "params": [
-        {
-          "tag": "relay_1",
-          "value": true
-        },
-        {
-          "tag": "relay_2",
-          "value": true
-        },
-        {
-          "tag": "relay_3",
-          "value": true
-        },
-        {
-          "tag": "relay_4",
-          "value": true
-        },
-        {
-          "tag": "relay_5",
-          "value": true
-        },
-        {
-          "tag": "relay_6",
-          "value": true
-        },
-        {
-          "tag": "relay_7",
-          "value": true
-        },
-        {
-          "tag": "relay_8",
-          "value": true
-        }
-      ]
-    }
-  ]
+  "commands": []
 }

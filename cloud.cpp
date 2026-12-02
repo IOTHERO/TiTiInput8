@@ -8,13 +8,12 @@
 //    پایدار بود قطع شود، اول دوباره همان سرور امتحان می‌شود.
 //  ● تلاش مجدد طبق قرارداد سرور: اولین تلاش بعد از ۰ تا ۱۰ ثانیه تصادفی، بعد دو برابر تا ۵ دقیقه
 //    (±۲۰٪)، تا با برگشت برق هزاران دستگاه هم‌زمان به سرور نچسبند.
-//  ● فرمان تکراری: MQTT با QoS 1 ممکن است یک پیام را دو بار برساند؛ شناسهٔ فرمان‌های اخیر
-//    نگه داشته می‌شود و فرمان تکراری فقط «دوباره جواب داده» می‌شود، نه دوباره اجرا.
+//  ● فرمان: ماژول ورودی فرمان رله ندارد. هر فرمان (به جز شناسایی) با ack «failed» و خطای
+//    unsupported پاسخ داده می‌شود تا سرور بداند پیام رسیده ولی اجرا نشده است.
 //  ● حد پیام: سرور بیش از ۵ پیام در ثانیه از هر دستگاه را دور می‌ریزد؛ ما حداکثر ۴ می‌فرستیم.
 //  ● TLS: تاریخ گواهی بررسی می‌شود پس تا آماده شدن ساعت (NTP) صبر می‌کنیم. گواهی CA از منو یا
 //    فایل /ca.pem (settings::caPem) می‌آید.
-//  ● هر Callback رویداد MQTT در Task خود کتابخانه اجرا می‌شود؛ فقط کار سبک می‌کنیم و
-//    تغییر رله‌ها را به صف رله‌ها می‌سپاریم.
+//  ● هر Callback رویداد MQTT در Task خود کتابخانه اجرا می‌شود؛ فقط کار سبک می‌کنیم.
 // =====================================================================================
 #include <ArduinoJson.h>
 #include <esp_crt_bundle.h>
@@ -42,7 +41,7 @@ char err[64] = "";
 String caCache;
 bool caLoaded = false;
 
-int8_t testIdx = -1;
+int8_t testIdx = -1;       // تست اتصال از منو (-1 = نه)
 String testText;
 
 char tBase[112], tTelemetry[128], tState[128], tAck[128], tPairing[128], tCmd[128];
@@ -82,6 +81,7 @@ String onlineMsg() {
   JsonDocument d;
   d["state"] = "online";
   d["firmware"] = FW_VERSION;
+  d["module"] = "input";
   String a = settings::cur.localEnabled ? local::addr() : String();
   if (a.length()) d["local_addr"] = a;
   String s;
@@ -103,11 +103,10 @@ void publishJson(const char* topic, JsonDocument& doc) {
   publish(topic, s.c_str(), qos, false);
 }
 
-void sendAck(const char* id, const char* status, int relay, bool value, const char* error) {
+void sendAck(const char* id, const char* status, const char* error) {
   JsonDocument d;
   d["command_id"] = id;
   d["status"] = status;
-  if (relay >= 0) d["value"] = value;
   if (error) d["error"] = error;
   publishJson(tAck, d);
 }
@@ -117,84 +116,19 @@ void sendTelemetry() {
   uint64_t ms = net::epochMs();
   if (ms) d["ts"] = ms;
   JsonObject v = d["values"].to<JsonObject>();
-  uint8_t st = relays::state();
-  char key[10];
-  for (uint8_t r = 0; r < RELAY_COUNT; r++) {
-    if (!relays::fitted(r)) continue;
-    snprintf(key, sizeof key, "relay_%u", r + 1);
-    v[key] = (bool)((st >> r) & 1);
+  char key[12];
+  for (uint8_t i = 0; i < DI_COUNT; i++) {
+    if (!di::fitted(i)) continue;
+    snprintf(key, sizeof key, "input_%u", i + 1);
+    v[key] = di::active(i);
   }
   v["uptime_s"] = millis() / 1000;
   publishJson(tTelemetry, d);
   lastTelemetry = millis();
 }
 
-// Command ids already seen and how they ended (0 received, 1 done, 2 failed).
-struct Seen { char id[40]; uint8_t status; int8_t relay; bool value; };
-Seen seen[MQTT_SEEN_IDS] = {};
-uint8_t seenNext = 0;
-portMUX_TYPE seenMux = portMUX_INITIALIZER_UNLOCKED;
-
-int findSeen(const char* id) {
-  for (uint8_t i = 0; i < MQTT_SEEN_IDS; i++) if (seen[i].id[0] && !strcmp(seen[i].id, id)) return i;
-  return -1;
-}
-
-void remember(const char* id, uint8_t status, int8_t relay, bool value) {
-  portENTER_CRITICAL(&seenMux);
-  int i = findSeen(id);
-  if (i < 0) {
-    i = seenNext;
-    seenNext = (seenNext + 1) % MQTT_SEEN_IDS;
-    strlcpy(seen[i].id, id, sizeof seen[i].id);
-  }
-  seen[i].status = status;
-  seen[i].relay = relay;
-  seen[i].value = value;
-  portEXIT_CRITICAL(&seenMux);
-}
-
-// "2026-10-27T10:00:00Z", "...00.123+03:30" -> epoch seconds; 0 if it cannot be read.
-int64_t parseIso(const char* s) {
-  int y, mo, d, h, mi, se;
-  if (!s || sscanf(s, "%4d-%2d-%2dT%2d:%2d:%2d", &y, &mo, &d, &h, &mi, &se) != 6) return 0;
-  const char* p = s + 19;
-  if (*p == '.') { p++; while (isdigit((unsigned char)*p)) p++; }
-  int offMin = 0;
-  if (*p == '+' || *p == '-') {
-    int oh = 0, om = 0;
-    sscanf(p + 1, "%2d:%2d", &oh, &om);
-    offMin = (oh * 60 + om) * (*p == '-' ? -1 : 1);
-  }
-  // days from civil (Howard Hinnant)
-  y -= mo <= 2;
-  int64_t era = (y >= 0 ? y : y - 399) / 400;
-  int64_t yoe = y - era * 400;
-  int64_t doy = (153 * (mo + (mo > 2 ? -3 : 9)) + 2) / 5 + d - 1;
-  int64_t doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-  int64_t days = era * 146097 + doe - 719468;
-  return days * 86400 + h * 3600 + mi * 60 + se - offMin * 60;
-}
-
-int relayFromTag(const char* tag) {
-  if (!tag || strncmp(tag, "relay_", 6) != 0) return -1;
-  int n = atoi(tag + 6);
-  return (n >= 1 && n <= RELAY_COUNT) ? n - 1 : -1;
-}
-
-// true/false, 1/0, "on"/"off", "true"/"false"; -1 if none of these.
-int boolValue(JsonVariantConst v) {
-  if (v.is<bool>()) return v.as<bool>();
-  if (v.is<long>()) { long n = v.as<long>(); return n == 0 ? 0 : n == 1 ? 1 : -1; }
-  if (v.is<const char*>()) {
-    const char* s = v.as<const char*>();
-    if (!strcasecmp(s, "on") || !strcasecmp(s, "true") || !strcmp(s, "1")) return 1;
-    if (!strcasecmp(s, "off") || !strcasecmp(s, "false") || !strcmp(s, "0")) return 0;
-  }
-  return -1;
-}
-
-// Runs in the MQTT task: checks the command and hands it to the main loop.
+// Runs in the MQTT task: checks the command and answers it. The module has no outputs, so
+// the only command it carries out is "identify" (the LEDs blink); anything else is refused.
 void onCommand(const char* data, int len) {
   JsonDocument d;
   if (deserializeJson(d, data, len)) {
@@ -204,77 +138,13 @@ void onCommand(const char* data, int len) {
   JsonObjectConst o = d.as<JsonObjectConst>();
   if (o["type"].is<const char*>()) return;       // rules / config: not used by this module
   const char* id = o["command_id"] | "";
-  if (*id) {
-    int i = findSeen(id);
-    if (i >= 0) {                                   // redelivered (QoS 1): answer, do not repeat
-      Seen x = seen[i];
-      static const char* names[] = {"received", "done", "failed"};
-      sendAck(id, names[x.status], x.status == 1 ? x.relay : -1, x.value,
-              x.status == 2 ? "failed" : nullptr);
-      LOGD("mqtt", "command repeated, not carried out again");
-      return;
-    }
-  }
-  if (!strcmp(o["tag"] | "", "identify")) {           // پیدا کردن برد: هر دو چراغ ۱۰ ثانیه چشمک
+  if (!strcmp(o["tag"] | "", "identify")) {        // پیدا کردن برد: هر دو چراغ ۱۰ ثانیه چشمک
     leds::identify(10000);
-    if (*id) {
-      remember(id, 1, -1, true);
-      sendAck(id, "done", -1, true, nullptr);
-    }
+    if (*id) sendAck(id, "done", nullptr);
     return;
   }
-  if (*id || o["tag"].is<const char*>()) {
-    int r = relayFromTag(o["tag"]);
-    int v = boolValue(o["value"]);
-    if (r < 0 || v < 0) {
-      if (*id) {
-        remember(id, 2, -1, false);
-        sendAck(id, "failed", -1, false, r < 0 ? "unknown_tag" : "bad_value");
-      }
-      LOGW("mqtt", "command refused: %s", r < 0 ? "unknown tag" : "bad value");
-      return;
-    }
-    if (o["expires_at"].is<const char*>() && net::timeValid()) {
-      int64_t exp = parseIso(o["expires_at"]);
-      if (exp && exp < (int64_t)time(nullptr)) {
-        if (*id) {
-          remember(id, 2, r, false);
-          sendAck(id, "failed", r, (relays::state() >> r) & 1, "expired");
-        }
-        LOGW("mqtt", "command for relay %d expired, not executed", r + 1);
-        return;
-      }
-    }
-    relays::Cmd c = {};
-    c.op = relays::OP_SET;
-    c.relay = r;
-    c.value = v;
-    c.src = relays::SRC_MQTT;
-    float pulse = o["pulse_s"] | 0.0f;
-    if (pulse > 0 && pulse <= 86400) c.pulseMs = (uint32_t)(pulse * 1000);
-    strlcpy(c.id, id, sizeof c.id);
-    if (!relays::post(c)) {
-      if (*id) sendAck(id, "failed", r, (relays::state() >> r) & 1, "busy");
-      return;
-    }
-    if (*id) {
-      remember(id, 0, r, v);
-      sendAck(id, "received", -1, false, nullptr);
-    }
-    return;
-  }
-  // Generic form: {"relay_1": true, "relay_3": false} or {"mask": 5}
-  if (o["mask"].is<long>()) {
-    relays::setMask((uint8_t)o["mask"].as<long>(), relays::SRC_MQTT);
-    return;
-  }
-  uint8_t n = 0;
-  for (JsonPairConst kv : o) {
-    int r = relayFromTag(kv.key().c_str());
-    int v = boolValue(kv.value());
-    if (r >= 0 && v >= 0) { relays::set(r, v, relays::SRC_MQTT); n++; }
-  }
-  if (!n) LOGW("mqtt", "command without a known relay key");
+  if (*id) sendAck(id, "failed", "unsupported");
+  LOGW("mqtt", "command refused: this is an input module (no outputs)");
 }
 
 bool topicIs(esp_mqtt_event_handle_t e, const char* t) {
@@ -325,9 +195,9 @@ void onEvent(void*, esp_event_base_t, int32_t id, void* data) {
       if (topicIs(e, tCmd)) {
         onCommand(e->data, e->data_len);
       } else if (topicIs(e, tRules)) {
-        rules::apply(e->data, e->data_len);
+        rules::apply(e->data, e->data_len);             // در این نسخه نادیده گرفته می‌شود
       } else if (topicIs(e, tConfig)) {
-        local::applyConfig(e->data, e->data_len);       // کلید کنترل محلی
+        local::applyConfig(e->data, e->data_len);       // کلید کنترل محلی (فقط خواندن)
       } else if (topicIs(e, tOta)) {
         hubapi::offerOta(e->data, e->data_len);         // پیشنهاد Firmware تازه
       }
@@ -412,7 +282,7 @@ void startClient() {
   cfg.session.last_will.retain = 1;
   cfg.network.disable_auto_reconnect = true;
   cfg.network.timeout_ms = MQTT_NETWORK_TIMEOUT_MS;
-  cfg.buffer.size = MQTT_RX_BUFFER;      // پیام قواعد ممکن است چند کیلوبایت باشد
+  cfg.buffer.size = MQTT_RX_BUFFER;      // پیام بزرگ از سرور (مثلاً کلید محلی)
   cfg.buffer.out_size = MQTT_TX_BUFFER;
   cfg.task.stack_size = MQTT_TASK_STACK;
   client = esp_mqtt_client_init(&cfg);
@@ -497,11 +367,11 @@ void loop() {
         }
         publish(tState, onlineMsg().c_str(), 1, true);
         sendTelemetry();
-        lastChanges = relays::changes();
+        lastChanges = di::changes();
         if (!generic) {
           hubapi::reportPendingOta();
           hubapi::fetchAll();            // local key and rules after every start / reconnect
-          local::flushLog();
+          local::flushLog();             // what happened while the server was out of reach
         }
       } else if (evDown || now - startedAt > MQTT_CONNECT_TIMEOUT_MS) {
         if (!evDown) strlcpy(err, "timeout", sizeof err);
@@ -514,7 +384,7 @@ void loop() {
         scheduleRetry(now - upAt >= MQTT_STABLE_MS);
         break;
       }
-      uint32_t ch = relays::changes();
+      uint32_t ch = di::changes();
       bool changed = ch != lastChanges;
       if ((changed && now - lastTelemetry >= MQTT_TELEMETRY_MIN_GAP_MS) ||
           now - lastTelemetry >= settings::cur.telemetryS * 1000UL) {
@@ -545,6 +415,22 @@ void pairing() {
   LOGI("mqtt", "pairing request sent");
 }
 
+// نتیجهٔ یک فرمان که رسیده ولی اجرا نشده است (ماژول ورودی فرمان رله ندارد)
+void ackRejected(const char* id, const char* error) {
+  sendAck(id, "failed", error);
+}
+
+// پیام d/<id>/<kind> با QoS 1 (مثل ota/status). فقط به سرور پلتفرم و وقتی وصل هستیم.
+bool publishKind(const char* kind, const String& json) {
+  if (state != UP || generic || !client) return false;
+  char topic[160];
+  snprintf(topic, sizeof topic, "%s%s", tBase, kind);
+  bool ok = esp_mqtt_client_publish(client, topic, json.c_str(), 0, 1, false) >= 0;
+  if (ok) leds::data();
+  return ok;
+}
+
+// منوی تنظیمات: یک تلاش اتصال به سرور idx؛ نتیجه در testResult()
 void test(uint8_t idx) {
   if (idx >= MAX_SERVERS) return;
   teardown();
@@ -558,20 +444,4 @@ void test(uint8_t idx) {
 }
 
 String testResult() { return testText; }
-
-// نتیجهٔ فرمان رله که حلقهٔ رله‌ها گزارش می‌دهد («done» یا «failed»)؛ برای فرمان‌های تکراری هم حفظ می‌شود.
-void ackResult(const char* id, bool ok, uint8_t relay, bool value, const char* error) {
-  remember(id, ok ? 1 : 2, relay, value);
-  sendAck(id, ok ? "done" : "failed", relay, value, error);
-}
-
-// پیام d/<id>/<kind> با QoS 1 (مثل ota/status و local_log). فقط به سرور پلتفرم و وقتی وصل هستیم.
-bool publishKind(const char* kind, const String& json) {
-  if (state != UP || generic || !client) return false;
-  char topic[160];
-  snprintf(topic, sizeof topic, "%s%s", tBase, kind);
-  bool ok = esp_mqtt_client_publish(client, topic, json.c_str(), 0, 1, false) >= 0;
-  if (ok) leds::data();
-  return ok;
-}
 }  // namespace cloud

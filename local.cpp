@@ -2,14 +2,12 @@
 //  local.cpp — کنترل محلی از وای‌فای خانه
 // =====================================================================================
 //
-//  وقتی اینترنت (و سرور) در دسترس نیست ولی گوشی و برد در یک شبکهٔ خانه هستند، اپ فرمان را
-//  مستقیم به برد می‌فرستد. برای اینکه کسی در همان شبکه نتواند فرمان جعلی بدهد:
+//  ماژول ورودی فقط «خواندن» محلی دارد: اپ می‌تواند وضعیت ورودی‌ها را بخواند، ولی فرمان
+//  نمی‌پذیرد (ورودی خروجی ندارد؛ /local/v1/command پاسخ 405 می‌دهد). برای خواندن هم امضا لازم است:
 //    ۱) کلید محلی (۳۲ بایت) را فقط هاب به برد و به گوشیِ مجاز می‌دهد (پیام config).
 //    ۲) اپ اول یک «nonce» یک‌بارمصرف می‌گیرد (۳۰ ثانیه اعتبار).
-//    ۳) فرمان با امضای HMAC-SHA256 روی «شناسه، nonce، نوع، تگ، مقدار» فرستاده می‌شود؛ فرمان
-//       ضبط‌شده دوباره قابل ارسال نیست و بدون کلید هیچ کاری ممکن نیست.
-//  برد خودش را با mDNS (_titiswitch._tcp) معرفی می‌کند و آنچه محلی انجام شده را بعداً در
-//  local_log به سرور گزارش می‌دهد.
+//    ۳) درخواست با امضای HMAC-SHA256 فرستاده می‌شود تا کسی در شبکه نتواند وضعیت را بخواند.
+//  برد خودش را با mDNS (_titiswitch._tcp) معرفی می‌کند.
 // =====================================================================================
 #include <ArduinoJson.h>
 #include <ESPAsyncWebServer.h>
@@ -30,17 +28,17 @@ uint32_t keyVersion = 0;
 uint16_t listenPort = LOCAL_DEFAULT_PORT;
 volatile bool keyChanged = false;
 
+struct LogEntry { uint64_t atMs; char tag[16]; bool value; char by[24]; };
+LogEntry logRing[LOCAL_LOG_ENTRIES];
+uint8_t logCount = 0;
+SemaphoreHandle_t logMtx = nullptr;
+
 AsyncWebServer* server = nullptr;
 bool mdnsOn = false;
 String lastIp;
 
 struct Nonce { char v[24]; uint32_t at; };
 Nonce nonces[LOCAL_MAX_NONCES] = {};
-
-struct LogEntry { uint64_t atMs; uint8_t relay; bool value; char by[24]; };
-LogEntry logRing[LOCAL_LOG_ENTRIES];
-uint8_t logCount = 0;
-SemaphoreHandle_t logMtx = nullptr;
 
 size_t b64urlDecode(const char* in, uint8_t* out, size_t cap) {
   char buf[64];
@@ -113,12 +111,11 @@ void fail(AsyncWebServerRequest* r, int code, const char* error) {
 }
 
 void values(JsonObject v) {
-  uint8_t st = relays::state();
-  char k[10];
-  for (uint8_t i = 0; i < RELAY_COUNT; i++) {
-    if (!relays::fitted(i)) continue;
-    snprintf(k, sizeof k, "relay_%u", i + 1);
-    v[k] = (bool)((st >> i) & 1);
+  char k[12];
+  for (uint8_t i = 0; i < DI_COUNT; i++) {
+    if (!di::fitted(i)) continue;
+    snprintf(k, sizeof k, "input_%u", i + 1);
+    v[k] = di::active(i);
   }
 }
 
@@ -135,35 +132,9 @@ bool body(AsyncWebServerRequest* r, JsonDocument& d) {
   return r->_tempObject && !deserializeJson(d, (const char*)r->_tempObject);
 }
 
+// ماژول ورودی فرمان محلی ندارد: هر درخواست فرمان با 405 رد می‌شود (بدون کار دیگری).
 void handleCommand(AsyncWebServerRequest* r) {
-  JsonDocument b;
-  if (!body(r, b)) return fail(r, 400, "bad request");
-  if (!keySet()) return fail(r, 403, "local control is not set up");
-  const char* nonce = b["nonce"] | "";
-  if (!takeNonce(nonce)) return fail(r, 401, "nonce");
-  const char* tag = b["tag"] | "";
-  const char* vj = b["value_json"] | "";
-  String msg = String(settings::cur.deviceId) + "\n" + nonce + "\ncommand\n" + tag + "\n" + vj;
-  if (!verify(msg, b["sig"] | "")) {
-    LOGW("local", "command with a wrong signature refused");
-    return fail(r, 401, "signature");
-  }
-  int relay = -1;
-  if (!strncmp(tag, "relay_", 6)) relay = atoi(tag + 6) - 1;
-  if (relay < 0 || relay >= RELAY_COUNT || !relays::fitted(relay)) return fail(r, 200, "unknown tag");
-  JsonDocument v;
-  if (deserializeJson(v, vj)) return fail(r, 200, "bad value");
-  bool on;
-  if (v.is<bool>()) on = v.as<bool>();
-  else if (v.is<long>() && (v.as<long>() == 0 || v.as<long>() == 1)) on = v.as<long>();
-  else return fail(r, 200, "bad value");
-  if (!relays::set(relay, on, relays::SRC_LOCAL)) return fail(r, 200, "busy");
-  log(relay, on, "local");
-  JsonDocument d;
-  d["ok"] = true;
-  d["tag"] = tag;
-  d["value"] = on;
-  answer(r, 200, d);
+  fail(r, 405, "read only: this is an input module");
 }
 
 void handleState(AsyncWebServerRequest* r) {
@@ -180,8 +151,25 @@ void handleState(AsyncWebServerRequest* r) {
   answer(r, 200, d);
 }
 
+// The phone's clock for a module that has none (signed like a command; never overrides NTP).
+void handleTime(AsyncWebServerRequest* r) {
+  JsonDocument b;
+  if (!body(r, b)) return fail(r, 400, "bad request");
+  if (!keySet()) return fail(r, 403, "local control is not set up");
+  const char* nonce = b["nonce"] | "";
+  if (!takeNonce(nonce)) return fail(r, 401, "nonce");
+  const char* iso = b["time"] | "";
+  String msg = String(settings::cur.deviceId) + "\n" + nonce + "\ntime\n" + iso;
+  if (!verify(msg, b["sig"] | "")) return fail(r, 401, "signature");
+  JsonDocument d;
+  d["ok"] = true;
+  d["set"] = rules::setClock(iso, false);
+  answer(r, 200, d);
+}
+
 void startServer() {
   server = new AsyncWebServer(listenPort);
+  server->on("/local/v1/time", HTTP_POST, handleTime, nullptr, onBody);
   server->on("/local/v1/info", HTTP_GET, [](AsyncWebServerRequest* r) {
     JsonDocument d;
     d["device_id"] = settings::cur.deviceId;
@@ -303,9 +291,9 @@ String addr() {
   return privateIp(ip) ? ip.toString() : String();
 }
 
-// ثبت یک تغییر بدون سرور (فرمان محلی یا قاعدهٔ آفلاین). اگر به سرور وصل نیستیم تا اتصال بعدی نگه
-// داشته می‌شود؛ اگر پر شود قدیمی‌ترین حذف می‌شود.
-void log(uint8_t relay, bool value, const char* by) {
+// ثبت یک رویداد بدون سرور. اگر به سرور وصل نیستیم تا اتصال بعدی نگه داشته می‌شود؛ اگر پر شود
+// قدیمی‌ترین حذف می‌شود.
+void log(const char* tag, bool value, const char* by) {
   if (!logMtx || xSemaphoreTake(logMtx, pdMS_TO_TICKS(50)) != pdTRUE) return;
   if (logCount == LOCAL_LOG_ENTRIES) {                      // keep the newest
     memmove(logRing, logRing + 1, sizeof(LogEntry) * (LOCAL_LOG_ENTRIES - 1));
@@ -313,7 +301,7 @@ void log(uint8_t relay, bool value, const char* by) {
   }
   LogEntry& e = logRing[logCount++];
   e.atMs = net::epochMs();
-  e.relay = relay;
+  strlcpy(e.tag, tag, sizeof e.tag);
   e.value = value;
   strlcpy(e.by, by, sizeof e.by);
   xSemaphoreGive(logMtx);
@@ -325,7 +313,7 @@ void flushLog() {
   if (xSemaphoreTake(logMtx, pdMS_TO_TICKS(50)) != pdTRUE) return;
   JsonDocument d;
   JsonArray a = d["entries"].to<JsonArray>();
-  char tag[10], at[32];
+  char at[32];
   for (uint8_t i = 0; i < logCount; i++) {
     JsonObject o = a.add<JsonObject>();
     if (logRing[i].atMs) {
@@ -335,8 +323,7 @@ void flushLog() {
       strftime(at, sizeof at, "%Y-%m-%dT%H:%M:%SZ", &tm);
       o["at"] = at;
     }
-    snprintf(tag, sizeof tag, "relay_%u", logRing[i].relay + 1);
-    o["tag"] = tag;
+    o["tag"] = logRing[i].tag;
     o["value"] = logRing[i].value;
     o["by"] = logRing[i].by;
   }

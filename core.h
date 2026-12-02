@@ -4,14 +4,14 @@
 //
 //  همهٔ فایل‌های برنامه فقط همین فایل را include می‌کنند. پیاده‌سازی هر بخش:
 //
-//    TiTiRelay8.ino : برنامهٔ اصلی + log، health، inputs، leds، console (بخش‌های کوچک)
+//    TiTiInput8.ino : برنامهٔ اصلی + log، health، کلید کانفیگ، leds، console (بخش‌های کوچک)
 //    settings.cpp   : ذخیره و بازیابی تنظیمات (اعلان آن در config.h است)
-//    relays.cpp     : رله‌ها (صف فرمان، اینترلاک، پالس، ذخیرهٔ وضعیت)
+//    digital_inputs.cpp : ۸ ورودی دیجیتال (نمونه‌گیری، حذف لرزش، شمارش فعال‌شدن‌ها)
 //    net.cpp        : وای‌فای و ساعت (NTP)
 //    cloud.cpp      : اتصال MQTT به سرور
-//    hubapi.cpp     : HTTP(S) به هاب: کلید محلی، قواعد، آپدیت Firmware
-//    local.cpp      : کنترل محلی از وای‌فای خانه
-//    rules.cpp      : قواعد آفلاین (وقتی سرور در دسترس نیست)
+//    hubapi.cpp     : HTTP(S) به هاب: کلید محلی، آپدیت Firmware
+//    local.cpp      : خواندن وضعیت از وای‌فای خانه
+//    rules.cpp      : قواعد آفلاین (وقتی سرور در دسترس نیست؛ شرط روی ورودی‌ها، گزارش در local_log)
 //    modbus.cpp     : Modbus RTU Slave روی RS-485
 //    portal.cpp     : منوی تنظیمات (وب)
 //
@@ -58,7 +58,7 @@ void watchThisTask();          // Task فعلی را زیر نظر Watchdog می
 void feed();                   // هر Task پایش‌شده در حلقهٔ خودش صدا می‌زند
 void loop();
 bool lowHeap();                // حافظهٔ آزاد کمتر از حد مجاز
-bool safeMode();               // ۳ ریست غیرعادی پشت سر هم: رله‌ها خاموش بالا می‌آیند
+bool safeMode();               // ۳ ریست غیرعادی پشت سر هم (فقط نشانه‌گذاری؛ ورودی‌ها تأثیری ندارند)
 const char* resetReason();
 uint32_t bootCount();
 void restart(const char* why); // وضعیت را ذخیره می‌کند و ریست می‌کند
@@ -98,41 +98,15 @@ void identify(uint32_t ms);      // هر دو چراغ تند و متناوب چ
 //  رله‌ها: هر تغییر، از هر منبع و هر Task، از post() می‌گذرد. حلقهٔ اصلی آن را با رعایت
 //  حداقل فاصله، فاصلهٔ وصل کویل‌ها و اینترلاک اجرا می‌کند و وضعیت را در NVS نگه می‌دارد.
 // -------------------------------------------------------------------------------------
-namespace relays {
-// منبع فرمان (برای گزارش در Log و ثبت در local_log)
-enum Source : uint8_t { SRC_BOOT, SRC_WEB, SRC_MQTT, SRC_MODBUS, SRC_LINK, SRC_SYSTEM, SRC_LOCAL, SRC_RULE };
-enum Op : uint8_t { OP_SET, OP_MASK, OP_ALL_OFF };
-
-struct Cmd {
-  uint8_t op;
-  uint8_t relay;          // شمارهٔ رله از صفر (برای OP_SET)
-  bool value;             // OP_SET
-  uint8_t mask;           // OP_MASK: بیت i = رلهٔ i روشن
-  uint8_t src;            // Source
-  bool force;             // اقدام ایمنی: حداقل فاصله را نادیده می‌گیرد
-  uint32_t pulseMs;       // OP_SET با value=true: بعد از این مدت دوباره خاموش شود (پالس)
-  char id[40];            // شناسهٔ فرمان برای گزارش نتیجه به سرور (خالی = ندارد)
-};
-
-// نتیجهٔ فرمانی که شناسه داشت (از حلقهٔ اصلی صدا زده می‌شود)
-using ResultFn = void (*)(const char* id, bool ok, uint8_t relay, bool value, const char* err);
-
-void begin(bool safeMode, bool configMode = false);   // configMode: همه خاموش و وضعیت ذخیره نمی‌شود
-void loop();
-bool post(const Cmd& c);                      // از هر Task؛ false اگر صف پر است
-bool set(uint8_t relay, bool on, Source src, uint32_t pulseMs = 0);
-bool setMask(uint8_t mask, Source src);
-bool allOff(Source src, bool force);
-void onResult(ResultFn fn);
-
-uint8_t state();                 // بیت i = رلهٔ i اکنون وصل است
-uint8_t pulsing();
-bool fitted(uint8_t relay);
-uint8_t fittedMask();
-uint32_t cycles(uint8_t relay);  // دفعات وصل شدن رله در طول عمر
-uint32_t changes();              // با هر تغییر زیاد می‌شود (محرک ارسال وضعیت)
-const char* sourceName(uint8_t src);
-void saveNow();                  // پیش از ریست برنامه‌ریزی‌شده
+namespace di {
+void begin();                    // پس از settings::load (پولاریته و پول‌آپ/پول‌دان از تنظیمات)
+void loop();                     // نمونه‌گیری و حذف لرزش؛ از حلقهٔ اصلی
+uint8_t state();                 // بیت i = ورودی i+1 اکنون فعال است
+bool active(uint8_t input);
+bool fitted(uint8_t input);      // پایه‌ای برای آن تعریف شده است
+uint32_t activations(uint8_t input);  // دفعات فعال شدن (لبهٔ بالارونده) از زمان روشن شدن
+uint32_t changes();              // با هر تغییر پذیرفته‌شده زیاد می‌شود (محرک ارسال وضعیت)
+const char* name(uint8_t input);
 }
 
 // -------------------------------------------------------------------------------------
@@ -158,7 +132,7 @@ uint64_t epochMs();          // زمان UTC؛ 0 اگر ساعت معلوم نی
 //  اتصال MQTT به سرور (به ترتیب امتحان می‌شوند؛ بعد از شکست سرور بعدی)
 //
 //  قرارداد پلتفرم (backend/mqtt_ingest.py در هاب):
-//    <prefix>d/<id>/telemetry  {"ts": <epoch ms>, "values": {"relay_1": true, ..., "uptime_s": 1}}
+//    <prefix>d/<id>/telemetry  {"ts": <epoch ms>, "values": {"input_1": true, ..., "uptime_s": 1}}
 //    <prefix>d/<id>/state      {"state": "online"|"offline", "firmware", "local_addr"}  (retained + LWT)
 //    <prefix>d/<id>/ack        {"command_id", "status": "received"|"done"|"failed", "value", "error"}
 //    <prefix>d/<id>/pairing    {}
@@ -166,7 +140,7 @@ uint64_t epochMs();          // زمان UTC؛ 0 اگر ساعت معلوم نی
 //    <prefix>d/<id>/rules      {"type": "rules", ...}               (هاب ← برد: قواعد آفلاین)
 //    <prefix>d/<id>/ota        پیشنهاد Firmware؛ گزارش روی d/<id>/ota/status
 //    <prefix>d/<id>/local_log  آنچه بدون سرور انجام شد
-//    <prefix>d/<id>/cmd        {"command_id", "tag": "relay_1", "value": true, "expires_at", "pulse_s"}
+//    <prefix>d/<id>/cmd        پذیرفته می‌شود ولی ماژول ورودی فرمان ندارد: ack «failed» با خطای unsupported
 //    نام کاربری = device id، رمز = device secret.
 //  MQTT عمومی (مثل درایور mqtt_json هاب): <base>/telemetry، <base>/status، <base>/cmd، <base>/ack
 // -------------------------------------------------------------------------------------
@@ -182,8 +156,8 @@ uint32_t downSinceMs();        // لحظه‌ای که ارتباط قطع شد�
 void pairing();                // درخواست جفت‌سازی با اپ (سرورهای پلتفرم)
 uint32_t rxCount();
 uint32_t txCount();
-// هدف relays::onResult: ack «done» یا «failed» برای فرمان‌های پلتفرم
-void ackResult(const char* id, bool ok, uint8_t relay, bool value, const char* error);
+// ack «failed» برای فرمانی که رسید (ماژول ورودی فرمان نمی‌پذیرد)
+void ackRejected(const char* id, const char* error);
 // ارسال پیام d/<id>/<kind> (مثل ota/status یا local_log)؛ false اگر وصل نیست
 bool publishKind(const char* kind, const String& json);
 
@@ -227,8 +201,9 @@ void applyConfig(const char* json, size_t len);
 bool keySet();
 uint16_t port();
 String addr();                              // نشانی خصوصی برد در شبکهٔ خانه؛ خالی اگر ندارد
-// تغییری که بدون سرور انجام شد (فرمان محلی یا قاعدهٔ آفلاین)؛ بعداً گزارش می‌شود
-void log(uint8_t relay, bool value, const char* by);
+// رویدادی که بدون سرور رخ داد (تغییر ورودی هنگام قطع، یا اجرای قاعدهٔ آفلاین)؛ پس از اتصال به
+// سرور در local_log گزارش می‌شود. tag مثل "input_3"، by مثل "input" یا "rule:12".
+void log(const char* tag, bool value, const char* by);
 void flushLog();                            // ارسال موارد منتظر (وقتی به پلتفرم وصل است)
 }
 
@@ -236,8 +211,8 @@ void flushLog();                            // ارسال موارد منتظر 
 //  قواعدی که برد خودش اجرا می‌کند وقتی از سرور قطع است (قرارداد هاب، backend/api/home.py):
 //  {"type":"rules","version","rules":[...],"utc_offset_min","holidays":["YYYY-MM-DD",...],
 //   "offline_after_s","server_time"}. در NVS می‌ماند؛ فقط وقتی سرور به مدت offline_after_s در
-//  دسترس نبوده اجرا می‌شود تا هیچ قاعده‌ای دوبار اجرا نشود. ماشه: time، interval، value؛
-//  شرط روی مقدارهای خود برد؛ کار: write و delay. روزها به تقویم جلالی (۰ = شنبه) مثل سرور.
+//  دسترس نبوده اجرا می‌شود. ماشه: time، interval، value؛ شرط روی ورودی‌های خود برد؛ کار: write
+//  (ماژول ورودی تگ قابل‌نوشتن ندارد: رد و ثبت می‌شود) و delay. روزها به تقویم جلالی (۰ = شنبه).
 // -------------------------------------------------------------------------------------
 namespace rules {
 void begin();

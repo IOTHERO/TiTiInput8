@@ -1,14 +1,15 @@
 // =====================================================================================
-//  TiTi Relay-8 — ماژول خروجی ۸ کانال رله (ESP32-WROOM-32) برای پلتفرم TiTiSwitch
+//  TiTi Input-8 — ماژول ورودی دیجیتال ۸ کانال (ESP32-WROOM-32) برای پلتفرم TiTiSwitch
 // =====================================================================================
 //
 //  این فایل «بدنهٔ اصلی» برنامه است و بخش‌های کوچک و پایه هم داخل همین فایل جمع شده‌اند:
 //    ۱) گزارش سریال (logx)        ۲) سلامت و Watchdog (health)     ۳) کلید کانفیگ (inputs)
 //    ۴) چراغ‌ها (leds)            ۵) کنسول خط تولید (console)      ۶) setup() و loop()
 //  بخش‌های بزرگ‌تر در فایل‌های جدا هستند (فهرست در core.h). همهٔ تنظیمات و پایه‌ها در config.h.
+//  ورودی‌ها (i1..i8) در digital_inputs.cpp خوانده می‌شوند. این ماژول فقط ورودی دارد؛ فرمان رله نمی‌پذیرد.
 //
 //  حالت‌های کار (در لحظهٔ روشن شدن تعیین می‌شود):
-//    کلید کانفیگ روشن   ← منوی تنظیمات؛ وای‌فای «TiTi-R8-xxxx»، نشانی 192.168.1.100
+//    کلید کانفیگ روشن   ← منوی تنظیمات؛ وای‌فای «TiTi-I8-xxxx»، نشانی 192.168.1.100
 //    کلید کانفیگ خاموش  ← ارتباطی که در منو انتخاب شده:
 //        شبکه   : MQTT از راه LAN (W5500) یا وای‌فای، مستقیم به پلتفرم یا به هاب مرکزی ساختمان
 //        RS-485 : Modbus RTU Slave؛ آدرس از منو
@@ -227,7 +228,6 @@ const char* resetReason() {
 
 void restart(const char* why) {
   LOGW("health", "restart: %s", why);
-  relays::saveNow();          // وضعیت رله‌ها پیش از ریست در حافظه نوشته شود
   Serial.flush();
   delay(200);
   ESP.restart();
@@ -495,7 +495,6 @@ void loop() {
 namespace {
 enum RunMode : uint8_t { RUN_PORTAL, RUN_WIFI, RUN_RS485 };
 RunMode runMode = RUN_PORTAL;
-bool lossApplied = false;          // اقدام «قطع ارتباط» انجام شده؟
 uint32_t cfgOnSince = 0;
 bool pairingSent = false;
 uint8_t cfgToggles = 0;            // تعداد دفعات روشن شدن کلید کانفیگ (حرکت ریست کارخانه)
@@ -514,36 +513,6 @@ void banner() {
   Serial.println(F("=============================================="));
 }
 
-// قطع ارتباط: اگر مدت linkTimeoutS از Master مدباس (فریم معتبر) یا از سرور MQTT خبری نباشد،
-// اقدام تنظیم‌شده (همه خاموش یا حالت از پیش تعیین‌شده) فقط یک بار انجام می‌شود؛
-// با برگشت ارتباط، دوباره آمادهٔ اجرا می‌شود.
-void linkLossCheck(uint32_t now) {
-  const Settings& s = settings::cur;
-  if (!s.linkTimeoutS || s.linkLoss == LOSS_HOLD) return;
-  uint32_t lastOk;
-  if (runMode == RUN_RS485) {
-    lastOk = modbus::lastFrameMs();
-  } else {
-    uint32_t down = cloud::downSinceMs();
-    lastOk = down ? down : now;
-  }
-  bool lost = now - lastOk > s.linkTimeoutS * 1000UL;   // lastOk = 0 یعنی از لحظهٔ روشن شدن هیچ پیامی نیامده
-  if (lost && !lossApplied) {
-    lossApplied = true;
-    LOGW("main", "link lost for %u s: %s", s.linkTimeoutS,
-         s.linkLoss == LOSS_ALL_OFF ? "all outputs OFF" : "preset outputs");
-    relays::Cmd c = {};
-    c.op = s.linkLoss == LOSS_ALL_OFF ? relays::OP_ALL_OFF : relays::OP_MASK;
-    c.mask = s.linkLossMask;
-    c.src = relays::SRC_LINK;
-    c.force = true;               // اقدام ایمنی: حداقل فاصلهٔ رله‌ها را نادیده بگیر
-    relays::post(c);
-  } else if (!lost && lossApplied) {
-    lossApplied = false;
-    LOGI("main", "link restored");
-  }
-}
-
 // «خطا» یعنی خود برد مشکل دارد: حالت ایمن، حافظهٔ کم، آدرس مدباس نامعتبر یا سرور تعریف‌نشده.
 // قطع بودن سرور خطای برد نیست (ممکن است اینترنت ساختمان قطع باشد)؛ آن را چراغ DATA نشان می‌دهد.
 const char* faultReason() {
@@ -551,6 +520,24 @@ const char* faultReason() {
   if (health::lowHeap()) return "low memory";
   if (runMode == RUN_RS485) return modbus::address() == 0 ? "Modbus address 0" : nullptr;
   return cloud::configured() ? nullptr : "no server configured";
+}
+
+// ورودی‌هایی که هنگام قطع سرور عوض شدند در local_log می‌روند و پس از اتصال به سرور گزارش می‌شوند
+// (تله‌متری فقط وضعیت فعلی را می‌دهد، نه اینکه وسط قطعی چه شد).
+void logOfflineInputs() {
+  static uint8_t prev = 0;
+  static bool init = false;
+  uint8_t now = di::state();
+  if (!init) { prev = now; init = true; return; }
+  uint8_t diff = now ^ prev;
+  prev = now;
+  if (!diff || cloud::connected()) return;
+  char tag[12];
+  for (uint8_t i = 0; i < DI_COUNT; i++)
+    if ((diff >> i) & 1) {
+      snprintf(tag, sizeof tag, "input_%u", i + 1);
+      local::log(tag, (now >> i) & 1, "input");
+    }
 }
 
 void runLed(uint32_t now) {
@@ -605,7 +592,7 @@ void factoryGesture(uint32_t now) {
 }  // namespace
 
 void setup() {
-  // ترتیب مهم است: اول گزارش و چراغ و Watchdog، بعد تنظیمات، بعد رله‌ها (وضعیت قبلی/حالت ایمن)
+  // ترتیب مهم است: اول گزارش و چراغ و Watchdog، بعد تنظیمات، بعد ورودی‌ها (پولاریته از تنظیمات)
   logx::begin(SERIAL_BAUD);
   leds::begin();
   health::begin();
@@ -613,9 +600,7 @@ void setup() {
   settings::load();
   logx::setLevel(settings::cur.logLevel);
   banner();
-  relays::onResult(cloud::ackResult);            // نتیجهٔ هر فرمان رله به سرور گزارش شود
-  // حالت ایمن یا حالت تنظیمات: همه خاموش (در منو، وضعیت ذخیره‌شده هم دست نمی‌خورد)
-  relays::begin(health::safeMode(), inputs::configAtBoot() || settings::cur.mode == MODE_UNSET);
+  di::begin();
   local::begin();
   rules::begin();
   health::watchThisTask();
@@ -643,7 +628,7 @@ void loop() {
   uint32_t now = millis();
   health::feed();            // به Watchdog بگو برنامه زنده است
   inputs::loop();
-  relays::loop();
+  di::loop();
   leds::loop();
   health::loop();
   logx::flushRepeats();
@@ -658,12 +643,11 @@ void loop() {
       cloud::loop();
       local::loop();
       rules::loop(cloud::connected());           // قواعد آفلاین فقط وقتی سرور در دسترس نیست اجرا می‌شوند
-      linkLossCheck(now);
+      logOfflineInputs();
       pairingCheck(now);
       runLed(now);
       break;
     case RUN_RS485:
-      linkLossCheck(now);
       runLed(now);                               // خود Modbus در Task جدا کار می‌کند
       break;
   }

@@ -11,7 +11,7 @@
 //  ★ سازگاری با آپدیت: تنظیمات جدید فقط به انتهای struct Settings اضافه می‌شود. load() بلوک
 //    قدیمی‌تر (کوتاه‌تر) را روی مقدارهای پیش‌فرض می‌خواند، پس فیلدهای تازه با پیش‌فرض پر
 //    می‌شوند و تنظیمات قبلی از بین نمی‌رود.
-//  ★ نسخهٔ ۴: آدرس شروع جدول‌های Modbus (mbBase) و حالت mbLenient.
+//  ★ نسخهٔ ۱: نخستین نسخهٔ Input-8 (بدون نصب قبلی). بلوک نسخه‌های دیگر خوانده نمی‌شود.
 // =====================================================================================
 #include <LittleFS.h>
 #include <Preferences.h>
@@ -23,15 +23,9 @@ namespace settings {
 Settings cur;
 
 namespace {
-constexpr uint16_t VERSION = 4;           // با اضافه شدن فیلد به انتهای Settings یکی بالا ببرید
+constexpr uint16_t VERSION = 1;           // با تغییر ساختار Settings این عدد بالا برود
 constexpr const char* NS = "cfg";         // فضای نام NVS برای بلوک تنظیمات
 constexpr const char* IDENT = "ident";    // فضای نام NVS برای نسخهٔ پشتیبان هویت دستگاه
-// پایان فیلدهای هر نسخهٔ قدیمی‌تر (برای خواندن بلوک ذخیره‌شده با Firmware قبلی):
-//   نسخهٔ ۲ تا logLevel بود (پیش از mbWordSwap)، نسخهٔ ۳ تا mbWordSwap (پیش از mbBase).
-constexpr size_t SIZE_V2 = offsetof(Settings, mbWordSwap);
-constexpr size_t SIZE_V3 = offsetof(Settings, mbBase);
-
-size_t endOf(uint16_t ver) { return ver == 2 ? SIZE_V2 : ver == 3 ? SIZE_V3 : sizeof(Settings); }
 
 // سرعت‌های مجاز مدباس
 const uint32_t BAUDS[] = {1200, 2400, 4800, 9600, 19200, 38400, 57600, 115200};
@@ -114,7 +108,7 @@ void defaults(Settings& s) {
   s.mode = MODE_UNSET;
   s.dhcp = true;
   s.subnet = (uint32_t)IPAddress(255, 255, 255, 0);
-  snprintf(s.hostname, sizeof s.hostname, "titi-r8-%s", macSuffix().c_str());
+  snprintf(s.hostname, sizeof s.hostname, "titi-i8-%s", macSuffix().c_str());
   for (char* p = s.hostname; *p; p++) *p = tolower(*p);
   strlcpy(s.ntp, DEFAULT_NTP_SERVER, sizeof s.ntp);
   for (uint8_t i = 0; i < MAX_SERVERS; i++) {
@@ -139,14 +133,10 @@ void defaults(Settings& s) {
   s.mbWordSwap = false;
   for (uint8_t t = 0; t < 4; t++) s.mbBase[t] = 0;    // آدرس شروع هر جدول: استاندارد (از صفر)
   s.mbLenient = false;
-  s.linkTimeoutS = DEFAULT_LINK_TIMEOUT_S;
-  s.linkLoss = LOSS_HOLD;
-  for (uint8_t i = 0; i < RELAY_COUNT; i++) {
-    s.powerOn[i] = PON_RESTORE;
-    snprintf(s.relayName[i], sizeof s.relayName[i], "Relay %u", i + 1);
-  }
-  s.minIntervalMs = DEFAULT_MIN_INTERVAL_MS;
-  s.staggerMs = DEFAULT_STAGGER_MS;
+  s.diDebounceMs = DEFAULT_DI_DEBOUNCE_MS;
+  s.diActiveHigh = DEFAULT_DI_ACTIVE_HIGH;
+  s.diPull = DEFAULT_DI_PULL;
+  for (uint8_t i = 0; i < DI_COUNT; i++) snprintf(s.diName[i], sizeof s.diName[i], "Input %u", i + 1);
   strlcpy(s.apPass, DEFAULT_AP_PASSWORD, sizeof s.apPass);
   strlcpy(s.adminPass, DEFAULT_ADMIN_PASSWORD, sizeof s.adminPass);
   s.logLevel = DEFAULT_LOG_LEVEL;
@@ -206,16 +196,14 @@ bool validate(Settings& s, String& err) {
   for (uint8_t t = 0; t < 4; t++)
     if ((uint32_t)s.mbBase[t] + MB_TABLE_LEN[t] > 65536UL) { err = "mb.base"; return false; }
 
-  if (s.linkTimeoutS > 3600 || s.linkLoss > LOSS_PRESET) { err = "linkLoss"; return false; }
-  for (uint8_t i = 0; i < RELAY_COUNT; i++) {
-    s.relayName[i][sizeof s.relayName[i] - 1] = 0;
-    if (s.powerOn[i] > PON_ON) { err = "relays.powerOn"; return false; }
-    uint8_t p = s.interlock[i];
-    if (p > RELAY_COUNT || p == i + 1) { err = "relays.interlock"; return false; }
-    // اینترلاک دوطرفه است: رلهٔ شریک باید به این رله برگردد
-    if (p && s.interlock[p - 1] != i + 1) { err = "relays.interlock"; return false; }
+  // --- ورودی‌های دیجیتال ---
+  if (s.diDebounceMs < DI_DEBOUNCE_MIN_MS || s.diDebounceMs > DI_DEBOUNCE_MAX_MS) { err = "di.debounce"; return false; }
+  if (s.diActiveHigh > 1) { err = "di.activeHigh"; return false; }
+  if (s.diPull > DI_PULL_DOWN) { err = "di.pull"; return false; }
+  for (uint8_t i = 0; i < DI_COUNT; i++) {
+    s.diName[i][sizeof s.diName[i] - 1] = 0;
+    if (!printable(s.diName[i])) { err = "di.name"; return false; }
   }
-  if (s.minIntervalMs > 10000 || s.staggerMs > 1000) { err = "relays.timing"; return false; }
   size_t ap = strlen(s.apPass);
   if (ap < 8 || ap > 63) { err = "apPass"; return false; }     // رمز WPA2 باید ۸ تا ۶۳ حرف باشد
   if (strlen(s.adminPass) < 4) { err = "adminPass"; return false; }
@@ -240,7 +228,7 @@ void load() {
   bool ok = false;
   if (p.begin(NS, true)) {
     n = p.getBytesLength("s");
-    if (n >= SIZE_V2 && n <= sizeof(Settings)) {
+    if (n == sizeof(Settings)) {
       // بلوک را اول در یک بافر خام می‌خوانیم، سپس فقط «فیلدهای همان نسخه» را روی پیش‌فرض‌ها
       // کپی می‌کنیم. بایت‌های اضافهٔ انتهای بلوک قدیمی (پدینگ ساختار) هرگز وارد فیلدهای تازه
       // نمی‌شوند؛ فیلدهای تازه همان پیش‌فرض می‌مانند.
@@ -248,10 +236,8 @@ void load() {
       if (raw && p.getBytes("s", raw, n) == n) {
         uint16_t ver;
         memcpy(&ver, raw, sizeof ver);                 // version اولین فیلد ساختار است
-        if (ver >= 2 && ver <= VERSION && n >= endOf(ver)) {
-          memcpy(tmp, raw, endOf(ver) < n ? endOf(ver) : n);
-          if (ver < VERSION) LOGI("cfg", "settings from version %u upgraded", ver);
-          tmp->version = VERSION;
+        if (ver == VERSION) {
+          memcpy(tmp, raw, n);
           ok = true;
         }
       }
@@ -316,8 +302,8 @@ void factoryReset(bool wipeIdentity) {
     else { p.remove("net"); p.remove("mode"); }
     p.end();
   }
-  // وضعیت رله‌ها، کلید کنترل محلی، قواعد آفلاین و نتیجهٔ آپدیت
-  for (const char* ns : {"rt", "loc", "rules", "ota"})
+  // کلید کنترل محلی، قواعد آفلاین و نتیجهٔ آپدیت
+  for (const char* ns : {"loc", "rules", "ota"})
     if (p.begin(ns, false)) { p.clear(); p.end(); }
   if (wipeIdentity && p.begin("label", false)) { p.clear(); p.end(); }
   LOGW("cfg", wipeIdentity ? "erased, identity included" : "factory reset (identity kept)");
@@ -406,6 +392,6 @@ const char* deviceSecret() {
 String apSsid() { return String(PORTAL_AP_SSID_PREFIX) + macSuffix(); }
 
 String defaultClientId() {
-  return cur.deviceId[0] ? String(cur.deviceId) : String("titi-r8-") + macSuffix();
+  return cur.deviceId[0] ? String(cur.deviceId) : String("titi-i8-") + macSuffix();
 }
 }  // namespace settings

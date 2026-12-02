@@ -3,14 +3,14 @@
 // =====================================================================================
 //
 //  وقتی کلید کانفیگ هنگام روشن شدن روشن باشد (یا هنوز هیچ ارتباطی انتخاب نشده)، برد
-//  یک شبکهٔ وای‌فای «TiTi-R8-xxxx» می‌سازد (نشانی 192.168.1.100، رمز در config.h) و منو را نشان می‌دهد.
+//  یک شبکهٔ وای‌فای «TiTi-I8-xxxx» می‌سازد (نشانی 192.168.1.100، رمز در config.h) و منو را نشان می‌دهد.
 //
 //  ● ظاهر منو (data/index.html و data/static/qr.js) روی حافظهٔ LittleFS است و از آنجا خوانده می‌شود.
 //    اگر هنوز بارگذاری نشده باشد، یک صفحهٔ ساده (FALLBACK_HTML) نمایش داده می‌شود که اجازهٔ نصب
 //    تصویر LittleFS را می‌دهد.
 //  ● ورود با رمز مدیر؛ پس از چند بار رمز اشتباه، ورود مدتی قفل می‌شود. هر ورود یک «توکن» می‌دهد که
 //    در هدر X-Auth فرستاده می‌شود.
-//  ● وضعیت زنده (رله‌ها، ورودی‌ها، حافظه، گزارش) با WebSocket هر PORTAL_PUSH_MS به مرورگر می‌رسد.
+//  ● وضعیت زنده (ورودی‌ها، حافظه، گزارش) با WebSocket هر PORTAL_PUSH_MS به مرورگر می‌رسد.
 //  ● تنظیمات به JSON تبدیل می‌شوند (toJson/fromJson): رمزها هرگز به مرورگر فرستاده نمی‌شوند
 //    (فقط «ثبت شده است»)، و رمز خالی در ذخیره یعنی «بدون تغییر».
 //  ● هر صفحهٔ نشانی ناشناخته به منو هدایت می‌شود (Captive portal)، پس گوشی خودش منو را باز می‌کند.
@@ -31,11 +31,11 @@ namespace {
 // صفحهٔ ساده‌ای که وقتی LittleFS (رابط وب) بارگذاری نشده نمایش داده می‌شود:
 static const char FALLBACK_HTML[] = R"HTML(<!doctype html>
 <html lang="fa" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>TiTi Relay-8</title><style>body{font-family:Tahoma,system-ui,sans-serif;background:#0a0c11;color:#eef0f6;display:grid;place-items:center;min-height:100vh;margin:0;padding:20px}
+<title>TiTi Input-8</title><style>body{font-family:Tahoma,system-ui,sans-serif;background:#0a0c11;color:#eef0f6;display:grid;place-items:center;min-height:100vh;margin:0;padding:20px}
 .b{max-width:440px;padding:28px;border:1px solid rgba(255,255,255,.1);border-radius:20px;background:rgba(255,255,255,.04)}h1{color:#d9b46a;font-size:20px}
 p{color:#9aa3b5;line-height:1.8}code{direction:ltr;display:inline-block;background:#000;padding:2px 6px;border-radius:6px}
 input,button{font:inherit;margin-top:10px;width:100%;padding:10px;border-radius:10px;border:1px solid #333;background:#111;color:#eee}button{background:#d9b46a;color:#1a1307;border:0;font-weight:700}</style></head>
-<body><div class="b"><h1>TiTi Relay-8</h1>
+<body><div class="b"><h1>TiTi Input-8</h1>
 <p>فایل‌های رابط کاربری (LittleFS) روی حافظه نیست. پوشهٔ <code>data</code> را با «Upload LittleFS» در Arduino IDE بارگذاری کنید، یا فایل <code>littlefs.bin</code> را این‌جا نصب کنید.</p>
 <p dir="ltr" style="text-align:left">The web UI (LittleFS) is missing. Upload the <code>data</code> folder with "Upload LittleFS", or install a LittleFS image below.</p>
 <input id="p" type="password" placeholder="admin password"><input id="f" type="file" accept=".bin"><button id="u">Upload filesystem image</button><p id="s"></p></div>
@@ -128,20 +128,15 @@ void toJson(const Settings& s, JsonObject o, bool withSecrets) {
   JsonArray base = m["base"].to<JsonArray>();           // آدرس شروع جدول‌ها: Coil، Discrete، Input، Holding
   for (uint8_t t = 0; t < 4; t++) base.add(s.mbBase[t]);
   m["lenient"] = s.mbLenient;
-  JsonObject l = o["link"].to<JsonObject>();
-  l["timeoutS"] = s.linkTimeoutS;
-  l["action"] = s.linkLoss;
-  l["mask"] = s.linkLossMask;
-  JsonObject r = o["relays"].to<JsonObject>();
-  r["minIntervalMs"] = s.minIntervalMs;
-  r["staggerMs"] = s.staggerMs;
-  JsonArray items = r["items"].to<JsonArray>();
-  for (uint8_t i = 0; i < RELAY_COUNT; i++) {
+  JsonObject in = o["inputs"].to<JsonObject>();
+  in["debounceMs"] = s.diDebounceMs;
+  in["activeHigh"] = s.diActiveHigh;
+  in["pull"] = s.diPull;
+  JsonArray items = in["items"].to<JsonArray>();
+  for (uint8_t i = 0; i < DI_COUNT; i++) {
     JsonObject it = items.add<JsonObject>();
-    it["name"] = s.relayName[i];
-    it["powerOn"] = s.powerOn[i];
-    it["interlock"] = s.interlock[i];
-    it["fitted"] = RELAY_PINS[i] >= 0;
+    it["name"] = s.diName[i];
+    it["fitted"] = DI_PINS[i] >= 0;
   }
   JsonObject sy = o["system"].to<JsonObject>();
   sy["logLevel"] = s.logLevel;
@@ -221,22 +216,15 @@ void fromJson(Settings& s, JsonObjectConst o) {
       s.mbBase[t] = v < 0 ? 0 : v > 65535 ? 65535 : (uint16_t)v;   // مقدار بزرگ‌تر از ۱۶ بیت را validate رد می‌کند
     }
   }
-  JsonObjectConst l = o["link"];
-  if (l) {
-    num(l, "timeoutS", s.linkTimeoutS);
-    num(l, "action", s.linkLoss);
-    num(l, "mask", s.linkLossMask);
-  }
-  JsonObjectConst r = o["relays"];
-  if (r) {
-    num(r, "minIntervalMs", s.minIntervalMs);
-    num(r, "staggerMs", s.staggerMs);
-    JsonArrayConst items = r["items"];
-    for (uint8_t i = 0; i < RELAY_COUNT && i < items.size(); i++) {
+  JsonObjectConst in = o["inputs"];
+  if (in) {
+    num(in, "debounceMs", s.diDebounceMs);
+    num(in, "activeHigh", s.diActiveHigh);
+    num(in, "pull", s.diPull);
+    JsonArrayConst items = in["items"];
+    for (uint8_t i = 0; i < DI_COUNT && i < items.size(); i++) {
       JsonObjectConst it = items[i];
-      str(it, "name", s.relayName[i], sizeof s.relayName[i]);
-      num(it, "powerOn", s.powerOn[i]);
-      num(it, "interlock", s.interlock[i]);
+      str(it, "name", s.diName[i], sizeof s.diName[i]);
     }
   }
   JsonObjectConst sy = o["system"];
@@ -270,11 +258,6 @@ bool netStarted = false;
 bool fsOk = false;
 uint32_t lastPush = 0;
 uint32_t lastLogSent = 0;
-
-// «تست ترتیبی» رله‌ها: هر رلهٔ نصب‌شده به نوبت PORTAL_WALK_STEP_MS روشن می‌ماند.
-volatile bool walkStart = false;
-int8_t walkIdx = -1;
-uint32_t walkAt = 0;
 
 void newToken(char* out) {
   for (uint8_t i = 0; i < 16; i++) sprintf(out + i * 2, "%02x", (uint8_t)esp_random());
@@ -323,11 +306,9 @@ void jsonRoute(const char* uri, std::function<void(AsyncWebServerRequest*, JsonO
 
 void buildState(JsonDocument& d, bool withLog) {
   d["t"] = "state";
-  d["relays"] = relays::state();
-  d["pulsing"] = relays::pulsing();
-  d["fitted"] = relays::fittedMask();
-  JsonArray cyc = d["cycles"].to<JsonArray>();
-  for (uint8_t r = 0; r < RELAY_COUNT; r++) cyc.add(relays::cycles(r));
+  d["inputs"] = di::state();
+  JsonArray act = d["activations"].to<JsonArray>();
+  for (uint8_t i = 0; i < DI_COUNT; i++) act.add(di::activations(i));
   d["addr"] = settings::modbusAddress();
   d["cfg"] = inputs::configOn();
   d["up"] = millis() / 1000;
@@ -336,7 +317,6 @@ void buildState(JsonDocument& d, bool withLog) {
   d["safe"] = health::safeMode();
   d["reset"] = health::resetReason();
   d["boots"] = health::bootCount();
-  d["walk"] = walkIdx;
   JsonObject w = d["wifi"].to<JsonObject>();
   w["st"] = netStarted ? net::status() : "idle";
   w["ip"] = net::ip();
@@ -514,7 +494,7 @@ void routes() {
     String s;
     serializeJsonPretty(d, s);
     AsyncWebServerResponse* res = r->beginResponse(200, "application/json", s);
-    res->addHeader("Content-Disposition", "attachment; filename=titi-relay8-backup.json");
+    res->addHeader("Content-Disposition", "attachment; filename=titi-input8-backup.json");
     r->send(res);
   });
 
@@ -535,29 +515,11 @@ void routes() {
     settings::setCaPem(in["pem"] | "") ? sendOk(r) : sendError(r, 400, "invalid", "pem");
   }, 6144);
 
-  jsonRoute("/api/relay", [](AsyncWebServerRequest* r, JsonObjectConst in) {
-    bool ok;
-    if (in["all"].is<bool>()) {
-      ok = in["all"].as<bool>() ? relays::setMask(0xFF, relays::SRC_WEB) : relays::allOff(relays::SRC_WEB, false);
-    } else if (in["mask"].is<int>()) {
-      ok = relays::setMask(in["mask"].as<int>(), relays::SRC_WEB);
-    } else {
-      int i = in["r"] | -1;
-      if (i < 0 || i >= RELAY_COUNT) return sendError(r, 400, "invalid", "r");
-      if (!relays::fitted(i)) return sendError(r, 409, "not_fitted");
-      uint32_t pulse = in["pulseMs"] | 0;
-      if (pulse > 600000) return sendError(r, 400, "invalid", "pulseMs");
-      ok = relays::set(i, pulse ? true : (bool)(in["on"] | false), relays::SRC_WEB, pulse);
-    }
-    walkIdx = -1;
-    ok ? sendOk(r) : sendError(r, 503, "busy");
-  });
+  // ماژول ورودی فرمان خروجی ندارد: /api/relay حذف شد (اگر کسی فرستاد، 404 می‌گیرد)
 
   jsonRoute("/api/action", [](AsyncWebServerRequest* r, JsonObjectConst in) {
     const char* a = in["do"] | "";
     if (!strcmp(a, "identify")) leds::identify(10000);
-    else if (!strcmp(a, "walk")) walkStart = true;
-    else if (!strcmp(a, "walkStop")) { walkIdx = -1; relays::allOff(relays::SRC_WEB, false); }
     else if (!strcmp(a, "wifiTest")) startWifiTest = true;
     else if (!strcmp(a, "mqttTest")) startMqttTest = in["server"] | 0;
     else if (!strcmp(a, "restart")) restartAt = millis() + 800;
@@ -671,27 +633,11 @@ void loop() {
     net::loop();
     cloud::loop();
   }
-  if (walkStart) {
-    walkStart = false;
-    walkIdx = 0;
-    walkAt = 0;
-  }
-  if (walkIdx >= 0 && now - walkAt >= PORTAL_WALK_STEP_MS) {
-    while (walkIdx < RELAY_COUNT && !relays::fitted(walkIdx)) walkIdx++;
-    if (walkIdx >= RELAY_COUNT) {
-      walkIdx = -1;
-      relays::allOff(relays::SRC_WEB, false);
-    } else {
-      relays::setMask(1 << walkIdx, relays::SRC_WEB);
-      walkIdx++;
-      walkAt = now;
-    }
-  }
-  static uint8_t lastRelays = 0xFF;
-  uint8_t relaysNow = relays::state();
-  // a relay that changes (a 1 s pulse included) is shown at once, not at the next 400 ms tick
-  if (relaysNow != lastRelays || now - lastPush >= PORTAL_PUSH_MS) {
-    lastRelays = relaysNow;
+  static uint8_t lastInputs = 0xFF;
+  uint8_t inputsNow = di::state();
+  // an input that changes is shown at once, not at the next 400 ms tick
+  if (inputsNow != lastInputs || now - lastPush >= PORTAL_PUSH_MS) {
+    lastInputs = inputsNow;
     lastPush = now;
     ws.cleanupClients(PORTAL_MAX_WS);
     pushState();

@@ -1,5 +1,5 @@
 // =====================================================================================
-//  rules.cpp — قواعد آفلاین
+//  rules.cpp — قواعد آفلاین (ماژول ورودی)
 // =====================================================================================
 //
 //  سرور برای هر دستگاه قواعدی را می‌فرستد که فقط به خود همان دستگاه مربوط است (زمان‌بندی،
@@ -9,8 +9,9 @@
 //
 //  پشتیبانی‌شده:
 //    ماشه (trigger) : time (ساعت مشخص)، interval (هر N دقیقه)، value (شرط روی مقدار، با for_s)
-//    شرط و پنجره    : conditions (روی رله‌های خود برد) و window (روز و ساعت)
-//    کار (action)   : write (رله روشن/خاموش) و delay (انتظار)
+//    شرط و پنجره    : conditions (روی ورودی‌های خود برد) و window (روز و ساعت)
+//    کار (action)   : write و delay. ماژول ورودی تگ قابل‌نوشتن ندارد: write روی ورودی رد و در Log ثبت می‌شود،
+//                     delay اجرا می‌شود. هر بار که قاعده‌ای اجرا شود در local_log گزارش می‌شود.
 //  روزها به تقویم جلالی هستند (۰ = شنبه) و تعطیلات از سرور می‌آید، دقیقاً مثل سرور.
 //  ساعت از NTP یا از server_time داخل پیام گرفته می‌شود. هر کاری که قاعده کرد، در local_log
 //  ثبت می‌شود تا پس از اتصال به سرور گزارش شود.
@@ -102,14 +103,16 @@ bool between(JsonVariantConst b, int minute) {
   return s <= e ? (minute >= s && minute < e) : (minute >= s || minute < e);
 }
 
-// مقدار فعلی یک تگ از خود برد (relay_1..relay_8 و uptime_s) برای شرط‌ها.
+// مقدار فعلی یک تگ از خود برد (input_1..input_8 و uptime_s) برای شرط‌ها.
+int inputOf(const char* tag) {
+  if (strncmp(tag, "input_", 6) != 0) return -1;
+  int i = atoi(tag + 6) - 1;
+  return (i >= 0 && i < DI_COUNT && di::fitted(i)) ? i : -1;
+}
+
 bool valueOf(const char* tag, JsonDocument& out) {
-  if (!strncmp(tag, "relay_", 6)) {
-    int r = atoi(tag + 6) - 1;
-    if (r < 0 || r >= RELAY_COUNT || !relays::fitted(r)) return false;
-    out.set((bool)((relays::state() >> r) & 1));
-    return true;
-  }
+  int in = inputOf(tag);
+  if (in >= 0) { out.set(di::active(in)); return true; }
   if (!strcmp(tag, "uptime_s")) { out.set(millis() / 1000); return true; }
   return false;
 }
@@ -168,15 +171,13 @@ void step() {
       }
       if (!strcmp(type, "write")) {
         const char* tag = a["tag"] | "";
-        int relay = strncmp(tag, "relay_", 6) ? -1 : atoi(tag + 6) - 1;
         JsonVariantConst v = a["value"];
         bool on = v.is<bool>() ? v.as<bool>() : v.as<double>() != 0;
-        if (relay >= 0 && relay < RELAY_COUNT && relays::fitted(relay)) {
-          relays::set(relay, on, relays::SRC_RULE);
-          char by[24];
-          snprintf(by, sizeof by, "rule:%ld", (long)((*doc)["rules"][r.rule]["id"] | 0L));
-          local::log(relay, on, by);
-        }
+        char by[24];
+        snprintf(by, sizeof by, "rule:%ld", (long)((*doc)["rules"][r.rule]["id"] | 0L));
+        // the module has no writable tag: the write is refused, but the rule run is reported
+        LOGW("rules", "write to %s refused: input module has no outputs", tag);
+        local::log(tag, on, by);
       }
     }
     if (r.step >= actions.size() && (int32_t)(now - r.at) >= 0) r.rule = -1;
@@ -297,7 +298,7 @@ void loop(bool serverReachable) {
   if (today(d)) {
     JsonArrayConst list = (*doc)["rules"];
     bool newMinute = d.minute != lastMinute;
-    uint8_t vals = relays::state();
+    uint8_t vals = di::state();
     bool valuesChanged = vals != lastValues;
     lastValues = vals;
     for (uint8_t i = 0; i < list.size() && i < RULES_MAX_COUNT; i++) {

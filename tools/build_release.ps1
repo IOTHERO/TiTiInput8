@@ -1,4 +1,4 @@
-# Builds release\TiTiRelay8-<version>\: the full flash image, the OTA image, the LittleFS image of
+﻿# Builds release\TiTiInput8-<version>\: the full flash image, the OTA image, the LittleFS image of
 # data\ (the web UI) and flash.bat with esptool.exe, ready for a production PC.
 #   powershell -ExecutionPolicy Bypass -File tools\build_release.ps1 [-Ca path\to\ca.crt]
 # The device CA (deploy/ca/ca.crt of the server, never ca.key) is copied into the web UI image as
@@ -17,7 +17,7 @@ $fsOffset = '0x3D0000'
 $fsSize = 0x20000
 
 $version = (Select-String -Path (Join-Path $root 'config.h') -Pattern '#define FW_VERSION\s+"([^"]+)"').Matches[0].Groups[1].Value
-$out = Join-Path $root "release\TiTiRelay8-$version"
+$out = Join-Path $root "release\TiTiInput8-$version"
 $build = Join-Path $root 'build'
 # --export-binaries puts the result in build\<fqbn>\ and, unlike --output-dir, reuses the compiler's
 # cache (a full rebuild takes 10-15 minutes, a cached one about a minute).
@@ -55,7 +55,7 @@ foreach ($f in Get-ChildItem $fsDir -Recurse -File | Where-Object { $_.Extension
 
 Write-Host 'Building the LittleFS image (the web UI) ...'
 $mk = Join-Path $mklittlefs.FullName 'mklittlefs.exe'
-$fsImage = Join-Path $out "TiTiRelay8-$version-littlefs.bin"
+$fsImage = Join-Path $out "TiTiInput8-$version-littlefs.bin"
 $mkOut = & $mk -c $fsDir -p 256 -b 4096 -s $fsSize $fsImage 2>&1 | Out-String
 # mklittlefs ends with exit code 0 even when the partition is full (the image then silently lacks
 # files), so the output is checked and every file of the folder must be listed in the image.
@@ -73,28 +73,28 @@ Write-Host ('Web files: {0:N0} bytes of the {1:N0}-byte partition (keep the tota
 # One image for a blank chip: bootloader, partition table, OTA data, firmware and the web UI.
 # (The IDE's .merged.bin is padded to 4 MB and would overlap the LittleFS image.)
 $bootApp0 = Get-ChildItem (Join-Path $arduino 'hardware\esp32') -Directory | Sort-Object Name -Descending | Select-Object -First 1
-& (Join-Path $esptool.FullName 'esptool.exe') --chip esp32 merge-bin -o (Join-Path $out "TiTiRelay8-$version-full.bin") `
+& (Join-Path $esptool.FullName 'esptool.exe') --chip esp32 merge-bin -o (Join-Path $out "TiTiInput8-$version-full.bin") `
   --flash-mode dio --flash-freq 80m --flash-size 4MB `
-  0x1000 (Join-Path $art 'TiTiRelay8.ino.bootloader.bin') `
-  0x8000 (Join-Path $art 'TiTiRelay8.ino.partitions.bin') `
+  0x1000 (Join-Path $art 'TiTiInput8.ino.bootloader.bin') `
+  0x8000 (Join-Path $art 'TiTiInput8.ino.partitions.bin') `
   0xe000 (Join-Path $bootApp0.FullName 'tools\partitions\boot_app0.bin') `
-  0x10000 (Join-Path $art 'TiTiRelay8.ino.bin') `
-  $fsOffset (Join-Path $out "TiTiRelay8-$version-littlefs.bin")
+  0x10000 (Join-Path $art 'TiTiInput8.ino.bin') `
+  $fsOffset (Join-Path $out "TiTiInput8-$version-littlefs.bin")
 if ($LASTEXITCODE -ne 0) { throw 'merge-bin failed' }
-Copy-Item (Join-Path $art 'TiTiRelay8.ino.bin') (Join-Path $out "TiTiRelay8-$version-ota.bin") -Force
+Copy-Item (Join-Path $art 'TiTiInput8.ino.bin') (Join-Path $out "TiTiInput8-$version-ota.bin") -Force
 Copy-Item (Join-Path $esptool.FullName 'esptool.exe') $out -Force
 Copy-Item (Join-Path $root 'platform\product-template.json') $out -Force
 Copy-Item (Join-Path $root 'docs\flash-fa.md') (Join-Path $out 'README-fa.md') -Force
 
 $flash = @"
 @echo off
-rem Writes TiTi Relay-8 $version to an ESP32 on the given port: flash.bat COM5
+rem Writes TiTi Input-8 $version to an ESP32 on the given port: flash.bat COM5
 if "%~1"=="" ( echo Usage: flash.bat COM5 [baud, default 921600; use 115200 if it fails] & exit /b 1 )
 set BAUD=%~2
 if "%BAUD%"=="" set BAUD=921600
 cd /d "%~dp0"
 esptool.exe --chip esp32 --port %1 --baud %BAUD% erase-flash || goto :fail
-esptool.exe --chip esp32 --port %1 --baud %BAUD% write-flash 0x0 TiTiRelay8-$version-full.bin || goto :fail
+esptool.exe --chip esp32 --port %1 --baud %BAUD% write-flash 0x0 TiTiInput8-$version-full.bin || goto :fail
 echo.
 echo Done. Open the serial monitor at 115200 baud to see the start-up.
 exit /b 0
@@ -108,12 +108,12 @@ Set-Content -Path (Join-Path $out 'flash.bat') -Value $flash -Encoding ascii
 # Only the web UI (LittleFS at 0x3D0000): settings, identity and firmware stay as they are.
 $flashWeb = @"
 @echo off
-rem Writes only the web UI of TiTi Relay-8 $version (LittleFS): flash-web.bat COM5
+rem Writes only the web UI of TiTi Input-8 $version (LittleFS): flash-web.bat COM5
 if "%~1"=="" ( echo Usage: flash-web.bat COM5 [baud, default 921600; use 115200 if it fails] & exit /b 1 )
 set BAUD=%~2
 if "%BAUD%"=="" set BAUD=921600
 cd /d "%~dp0"
-esptool.exe --chip esp32 --port %1 --baud %BAUD% write-flash 0x3D0000 TiTiRelay8-$version-littlefs.bin || goto :fail
+esptool.exe --chip esp32 --port %1 --baud %BAUD% write-flash 0x3D0000 TiTiInput8-$version-littlefs.bin || goto :fail
 echo.
 echo Done: the web UI is updated. The board keeps its settings and its firmware.
 exit /b 0
@@ -129,13 +129,13 @@ Set-Content -Path (Join-Path $out 'flash-web.bat') -Value $flashWeb -Encoding as
 # the air may have been running the other slot).
 $flashFw = @"
 @echo off
-rem Writes only the firmware of TiTi Relay-8 ${version}: flash-firmware.bat COM5
+rem Writes only the firmware of TiTi Input-8 ${version}: flash-firmware.bat COM5
 if "%~1"=="" ( echo Usage: flash-firmware.bat COM5 [baud, default 921600; use 115200 if it fails] & exit /b 1 )
 set BAUD=%~2
 if "%BAUD%"=="" set BAUD=921600
 cd /d "%~dp0"
 esptool.exe --chip esp32 --port %1 --baud %BAUD% erase-region 0xe000 0x2000 || goto :fail
-esptool.exe --chip esp32 --port %1 --baud %BAUD% write-flash 0x10000 TiTiRelay8-$version-ota.bin || goto :fail
+esptool.exe --chip esp32 --port %1 --baud %BAUD% write-flash 0x10000 TiTiInput8-$version-ota.bin || goto :fail
 echo.
 echo Done: the firmware is updated. The board keeps its settings and its web UI.
 exit /b 0
