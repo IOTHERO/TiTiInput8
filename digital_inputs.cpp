@@ -35,20 +35,24 @@ bool rawLevel(uint8_t i) { return digitalRead(DI_PINS[i]) == HIGH; }
 bool activeOf(bool level) { return settings::cur.diActiveHigh ? level : !level; }
 }  // namespace
 
+// GPIO34..39 are input-only: an internal pull is ignored there, so the board's resistor is the pull.
+uint8_t pinModeFor(int8_t pin) {
+  if (pin >= 34) return INPUT;
+  if (settings::cur.diPull == DI_PULL_UP) return INPUT_PULLUP;
+  if (settings::cur.diPull == DI_PULL_DOWN) return INPUT_PULLDOWN;
+  return INPUT;
+}
+
 void begin() {
-  uint8_t mode = INPUT;
-  if (settings::cur.diPull == DI_PULL_UP) mode = INPUT_PULLUP;
-  else if (settings::cur.diPull == DI_PULL_DOWN) mode = INPUT_PULLDOWN;
   for (uint8_t i = 0; i < DI_COUNT; i++) {
-    pinMode(DI_PINS[i], mode);
+    pinMode(DI_PINS[i], pinModeFor(DI_PINS[i]));
     bool act = activeOf(rawLevel(i));
     pts[i] = Point{act, act, millis(), 0};
     if (act) bits = bits | (1 << i);
   }
   lastSample = millis();
-  LOGI("input", "%u inputs ready, active %s, pull %s, debounce %u ms", DI_COUNT,
-       settings::cur.diActiveHigh ? "HIGH" : "LOW",
-       mode == INPUT_PULLUP ? "up" : mode == INPUT_PULLDOWN ? "down" : "none", settings::cur.diDebounceMs);
+  LOGI("input", "%u inputs ready, active %s, debounce %u ms", DI_COUNT,
+       settings::cur.diActiveHigh ? "HIGH" : "LOW", settings::cur.diDebounceMs);
 }
 
 void loop() {
